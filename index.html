@@ -1,231 +1,402 @@
-<!DOCTYPE html>
-<html lang="fr">
-<head>
-    <meta charset="UTF-8">
-    <title>Police Intervention - FPS</title>
-    <style>
-        body { margin: 0; overflow: hidden; background-color: #000; font-family: sans-serif; }
-        #crosshair {
-            position: absolute; top: 50%; left: 50%;
-            width: 20px; height: 20px;
-            border: 2px solid rgba(255,255,255,0.5);
-            border-radius: 50%; transform: translate(-50%, -50%);
-            pointer-events: none;
-        }
-        #ui {
-            position: absolute; bottom: 20px; left: 20px;
-            color: white; font-size: 24px; text-shadow: 2px 2px #000;
-        }
-        #instructions {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            color: white; text-align: center; background: rgba(0,0,0,0.8);
-            padding: 20px; border-radius: 10px; cursor: pointer;
-        }
-    </style>
-</head>
-<body>
+import React, { useState, useEffect, useRef } from 'react';
+import { AlertCircle, Heart, Crosshair } from 'lucide-react';
 
-    <div id="instructions">
-        <h1>INTERVENTION POLICE</h1>
-        <p>Objectif : Neutralisez tous les terroristes dans la maison.</p>
-        <p><strong>Z, Q, S, D</strong> pour se déplacer | <strong>CLIC</strong> pour tirer</p>
-        <p>Cliquez pour Commencer</p>
-    </div>
+const TacticalGame3D = () => {
+  const canvasRef = useRef(null);
+  const [gameState, setGameState] = useState('menu');
+  const [player, setPlayer] = useState({ 
+    x: 2, y: 0.5, z: 8, 
+    angle: 0, health: 100, ammo: 30 
+  });
+  const [terrorists, setTerrorists] = useState([]);
+  const [bullets, setBullets] = useState([]);
+  const [score, setScore] = useState(0);
+  const [message, setMessage] = useState('');
+  const keysPressed = useRef({});
+  const mouseMovement = useRef({ x: 0, y: 0 });
 
-    <div id="crosshair"></div>
-    <div id="ui">Terroristes restants: <span id="count">0</span></div>
+  // Carte de la maison (1 = mur, 0 = vide, 2 = porte)
+  const map = [
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,0,2,0,0,0,0,0,0,0,0,1],
+    [1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
+    [1,0,0,0,0,0,1,0,0,0,0,1,1,2,1,1],
+    [1,0,0,0,0,0,2,0,0,0,0,1,0,0,0,1],
+    [1,1,1,2,1,1,1,0,0,0,0,2,0,0,0,1],
+    [1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1],
+    [1,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1],
+    [1,0,0,0,0,0,1,1,2,1,1,1,0,0,0,1],
+    [1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
+    [1,0,0,0,0,0,2,0,0,0,0,0,0,0,0,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  ];
 
-    <script type="importmap">
-        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
-    </script>
+  // Initialisation du jeu
+  useEffect(() => {
+    if (gameState === 'playing') {
+      initGame();
+    }
+  }, [gameState]);
 
-    <script type="module">
-        import * as THREE from 'three';
+  const initGame = () => {
+    const newTerrorists = [
+      { x: 5, z: 3, health: 100, lastShot: 0 },
+      { x: 10, z: 5, health: 100, lastShot: 0 },
+      { x: 7, z: 9, health: 100, lastShot: 0 },
+      { x: 13, z: 9, health: 100, lastShot: 0 },
+    ];
+    setTerrorists(newTerrorists);
+    setScore(0);
+    setPlayer({ x: 2, y: 0.5, z: 8, angle: 0, health: 100, ammo: 30 });
+  };
 
-        // --- CONFIGURATION ---
-        let scene, camera, renderer, controls;
-        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
-        let velocity = new THREE.Vector3();
-        let direction = new THREE.Vector3();
-        let enemies = [];
-        let walls = [];
-        const clock = new THREE.Clock();
+  // Boucle de jeu
+  useEffect(() => {
+    if (gameState !== 'playing') return;
 
-        const instructions = document.getElementById('instructions');
-        const countDisplay = document.getElementById('count');
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    let animationId;
 
-        // --- INITIALISATION ---
-        function init() {
-            scene = new THREE.Scene();
-            scene.background = new THREE.Color(0x111111);
-            scene.fog = new THREE.Fog(0x111111, 0, 50);
+    const gameLoop = () => {
+      updateGame();
+      render(ctx);
+      animationId = requestAnimationFrame(gameLoop);
+    };
 
-            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-            
-            const light = new THREE.HemisphereLight(0xeeeeee, 0x888888, 0.5);
-            scene.add(light);
+    gameLoop();
+    return () => cancelAnimationFrame(animationId);
+  }, [gameState, player, terrorists, bullets]);
 
-            // Lampe torche du policier
-            const flashLight = new THREE.SpotLight(0xffffff, 100);
-            flashLight.angle = Math.PI / 6;
-            camera.add(flashLight);
-            flashLight.target = new THREE.Object3D();
-            camera.add(flashLight.target);
-            flashLight.target.position.z = -1;
-            scene.add(camera);
+  const updateGame = () => {
+    // Déplacement du joueur
+    let newPlayer = { ...player };
+    const moveSpeed = 0.05;
+    const rotSpeed = 0.03;
 
-            renderer = new THREE.WebGLRenderer({ antialias: true });
-            renderer.setSize(window.innerWidth, window.innerHeight);
-            document.body.appendChild(renderer.domElement);
+    if (keysPressed.current['ArrowLeft'] || keysPressed.current['q']) {
+      newPlayer.angle -= rotSpeed;
+    }
+    if (keysPressed.current['ArrowRight'] || keysPressed.current['d']) {
+      newPlayer.angle += rotSpeed;
+    }
 
-            createWorld();
-            setupControls();
-            animate();
-        }
+    const dx = Math.cos(newPlayer.angle) * moveSpeed;
+    const dz = Math.sin(newPlayer.angle) * moveSpeed;
 
-        // --- GÉNÉRATION PROCÉDURALE DE LA MAISON ---
-        function createWorld() {
-            // Sol
-            const floorGeo = new THREE.PlaneGeometry(100, 100);
-            const floorMat = new THREE.MeshPhongMaterial({ color: 0x222222 });
-            const floor = new THREE.Mesh(floorGeo, floorMat);
-            floor.rotation.x = -Math.PI / 2;
-            scene.add(floor);
+    if (keysPressed.current['ArrowUp'] || keysPressed.current['z']) {
+      const newX = newPlayer.x + dx;
+      const newZ = newPlayer.z + dz;
+      if (!isWall(newX, newZ)) {
+        newPlayer.x = newX;
+        newPlayer.z = newZ;
+      }
+    }
+    if (keysPressed.current['ArrowDown'] || keysPressed.current['s']) {
+      const newX = newPlayer.x - dx;
+      const newZ = newPlayer.z - dz;
+      if (!isWall(newX, newZ)) {
+        newPlayer.x = newX;
+        newPlayer.z = newZ;
+      }
+    }
 
-            // Grille de la maison (10x10)
-            const size = 10;
-            const step = 6;
-            for (let x = -size; x < size; x++) {
-                for (let z = -size; z < size; z++) {
-                    // Murs extérieurs
-                    if (Math.abs(x) === size - 1 || Math.abs(z) === size - 1 || Math.random() > 0.8) {
-                        if (x === 0 && z === size - 1) continue; // Entrée libre
+    setPlayer(newPlayer);
 
-                        const wallGeo = new THREE.BoxGeometry(step, 4, step * 0.1);
-                        const wallMat = new THREE.MeshPhongMaterial({ color: 0x444444 });
-                        const wall = new THREE.Mesh(wallGeo, wallMat);
-                        
-                        wall.position.set(x * step, 2, z * step);
-                        if (Math.random() > 0.5) wall.rotation.y = Math.PI / 2;
-                        
-                        scene.add(wall);
-                        walls.push(wall);
-                    } 
-                    // Placement ennemis
-                    else if (Math.random() > 0.93) {
-                        createEnemy(x * step, 1, z * step);
-                    }
-                }
+    // Mise à jour des balles
+    setBullets(prev => {
+      return prev.filter(b => {
+        b.x += Math.cos(b.angle) * 0.3;
+        b.z += Math.sin(b.angle) * 0.3;
+        b.life--;
+        
+        if (b.life <= 0 || isWall(b.x, b.z)) return false;
+
+        // Collision avec terroristes
+        setTerrorists(tPrev => {
+          return tPrev.map(t => {
+            const dist = Math.sqrt((t.x - b.x) ** 2 + (t.z - b.z) ** 2);
+            if (dist < 0.3 && b.active) {
+              b.active = false;
+              setScore(s => s + 10);
+              return { ...t, health: t.health - 34 };
             }
-            countDisplay.innerText = enemies.length;
-        }
-
-        function createEnemy(x, y, z) {
-            const geo = new THREE.BoxGeometry(1, 2, 1);
-            const mat = new THREE.MeshPhongMaterial({ color: 0xff0000 });
-            const enemy = new THREE.Mesh(geo, mat);
-            enemy.position.set(x, y, z);
-            scene.add(enemy);
-            enemies.push(enemy);
-        }
-
-        // --- CONTRÔLES ---
-        function setupControls() {
-            document.addEventListener('keydown', (e) => {
-                switch (e.code) {
-                    case 'KeyW': case 'KeyZ': moveForward = true; break;
-                    case 'KeyA': case 'KeyQ': moveLeft = true; break;
-                    case 'KeyS': moveBackward = true; break;
-                    case 'KeyD': moveRight = true; break;
-                }
-            });
-            document.addEventListener('keyup', (e) => {
-                switch (e.code) {
-                    case 'KeyW': case 'KeyZ': moveForward = false; break;
-                    case 'KeyA': case 'KeyQ': moveLeft = false; break;
-                    case 'KeyS': moveBackward = false; break;
-                    case 'KeyD': moveRight = false; break;
-                }
-            });
-
-            instructions.addEventListener('click', () => {
-                document.body.requestPointerLock();
-            });
-
-            document.addEventListener('pointerlockchange', () => {
-                instructions.style.display = document.pointerLockElement ? 'none' : 'block';
-            });
-
-            document.addEventListener('mousemove', (e) => {
-                if (document.pointerLockElement) {
-                    camera.rotation.y -= e.movementX * 0.002;
-                    camera.rotation.x -= e.movementY * 0.002;
-                    camera.rotation.x = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.rotation.x));
-                }
-            });
-
-            document.addEventListener('mousedown', shoot);
-        }
-
-        // --- SYSTÈME DE TIR ---
-        function shoot() {
-            if (!document.pointerLockElement) return;
-
-            const raycaster = new THREE.Raycaster();
-            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
-
-            const intersects = raycaster.intersectObjects(enemies);
-
-            if (intersects.length > 0) {
-                const target = intersects[0].object;
-                scene.remove(target);
-                enemies = enemies.filter(e => e !== target);
-                countDisplay.innerText = enemies.length;
-                
-                if (enemies.length === 0) {
-                    alert("Mission accomplie ! Tous les terroristes sont hors d'état de nuire.");
-                    location.reload();
-                }
-            }
-        }
-
-        // --- BOUCLE DE JEU ---
-        function animate() {
-            requestAnimationFrame(animate);
-            const delta = clock.getDelta();
-
-            if (document.pointerLockElement) {
-                // Déplacement
-                velocity.x -= velocity.x * 10.0 * delta;
-                velocity.z -= velocity.z * 10.0 * delta;
-
-                direction.z = Number(moveForward) - Number(moveBackward);
-                direction.x = Number(moveRight) - Number(moveLeft);
-                direction.normalize();
-
-                if (moveForward || moveBackward) velocity.z -= direction.z * 100.0 * delta;
-                if (moveLeft || moveRight) velocity.x -= direction.x * 100.0 * delta;
-
-                camera.translateX(-velocity.x * delta);
-                camera.translateZ(-velocity.z * delta);
-                camera.position.y = 1.6; // Hauteur des yeux
-
-                // IA Ennemis (basique : ils regardent le joueur)
-                enemies.forEach(en => {
-                    en.lookAt(camera.position.x, 1, camera.position.z);
-                });
-            }
-
-            renderer.render(scene, camera);
-        }
-
-        window.addEventListener('resize', () => {
-            camera.aspect = window.innerWidth / window.innerHeight;
-            camera.updateProjectionMatrix();
-            renderer.setSize(window.innerWidth, window.innerHeight);
+            return t;
+          }).filter(t => t.health > 0);
         });
 
-        init();
-    </script>
-</body>
-</html>
+        return b.active;
+      });
+    });
+
+    // IA des terroristes
+    const now = Date.now();
+    setTerrorists(prev => {
+      return prev.map(t => {
+        const dist = Math.sqrt((t.x - newPlayer.x) ** 2 + (t.z - newPlayer.z) ** 2);
+        
+        if (dist < 6 && now - t.lastShot > 2000) {
+          // Terroriste tire sur le joueur
+          const angle = Math.atan2(newPlayer.z - t.z, newPlayer.x - t.x);
+          if (Math.random() > 0.7) {
+            setPlayer(p => ({ ...p, health: Math.max(0, p.health - 10) }));
+            setMessage('💥 Touché!');
+            setTimeout(() => setMessage(''), 500);
+          }
+          return { ...t, lastShot: now };
+        }
+        return t;
+      });
+    });
+
+    // Vérifier fin de partie
+    if (newPlayer.health <= 0) {
+      setGameState('lose');
+    }
+    if (terrorists.length === 0 && gameState === 'playing') {
+      setGameState('win');
+    }
+  };
+
+  const isWall = (x, z) => {
+    const mapX = Math.floor(x);
+    const mapZ = Math.floor(z);
+    if (mapZ < 0 || mapZ >= map.length || mapX < 0 || mapX >= map[0].length) return true;
+    return map[mapZ][mapX] === 1;
+  };
+
+  const render = (ctx) => {
+    const w = ctx.canvas.width;
+    const h = ctx.canvas.height;
+
+    // Ciel et sol
+    ctx.fillStyle = '#1a1a2e';
+    ctx.fillRect(0, 0, w, h / 2);
+    ctx.fillStyle = '#2d2d44';
+    ctx.fillRect(0, h / 2, w, h / 2);
+
+    // Raycasting
+    const fov = Math.PI / 3;
+    const numRays = 120;
+
+    for (let i = 0; i < numRays; i++) {
+      const rayAngle = player.angle - fov / 2 + (fov * i) / numRays;
+      const ray = castRay(player.x, player.z, rayAngle);
+
+      if (ray.dist < 20) {
+        const dist = ray.dist * Math.cos(rayAngle - player.angle);
+        const wallHeight = (h / dist) * 0.5;
+        const x = (w * i) / numRays;
+        const width = w / numRays + 1;
+
+        // Couleur du mur selon la distance
+        const brightness = Math.max(20, 255 - dist * 20);
+        const wallColor = ray.type === 2 ? 
+          `rgb(${brightness * 0.6}, ${brightness * 0.4}, ${brightness * 0.2})` : 
+          `rgb(${brightness * 0.4}, ${brightness * 0.4}, ${brightness * 0.5})`;
+
+        ctx.fillStyle = wallColor;
+        ctx.fillRect(x, h / 2 - wallHeight / 2, width, wallHeight);
+
+        // Ombrage vertical
+        if (ray.side === 1) {
+          ctx.fillStyle = 'rgba(0,0,0,0.2)';
+          ctx.fillRect(x, h / 2 - wallHeight / 2, width, wallHeight);
+        }
+      }
+    }
+
+    // Dessiner les terroristes
+    terrorists.forEach(t => {
+      const dx = t.x - player.x;
+      const dz = t.z - player.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      const angle = Math.atan2(dz, dx) - player.angle;
+
+      if (Math.abs(angle) < fov / 2 && dist < 10) {
+        const screenX = w / 2 + (w * angle) / fov;
+        const size = (h / dist) * 0.3;
+        
+        ctx.fillStyle = '#ff3333';
+        ctx.fillRect(screenX - size / 2, h / 2 - size / 2, size, size);
+        
+        // Barre de vie
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(screenX - size / 2, h / 2 - size / 2 - 10, size, 5);
+        ctx.fillStyle = '#00ff00';
+        ctx.fillRect(screenX - size / 2, h / 2 - size / 2 - 10, size * (t.health / 100), 5);
+      }
+    });
+
+    // Effets de tir
+    if (message) {
+      ctx.fillStyle = '#ff0000';
+      ctx.font = 'bold 48px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText(message, w / 2, h / 2);
+    }
+
+    // Viseur
+    ctx.strokeStyle = '#00ff00';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - 20, h / 2);
+    ctx.lineTo(w / 2 - 5, h / 2);
+    ctx.moveTo(w / 2 + 5, h / 2);
+    ctx.lineTo(w / 2 + 20, h / 2);
+    ctx.moveTo(w / 2, h / 2 - 20);
+    ctx.lineTo(w / 2, h / 2 - 5);
+    ctx.moveTo(w / 2, h / 2 + 5);
+    ctx.lineTo(w / 2, h / 2 + 20);
+    ctx.stroke();
+  };
+
+  const castRay = (x, z, angle) => {
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
+    let dist = 0;
+    let side = 0;
+
+    while (dist < 20) {
+      dist += 0.1;
+      const checkX = x + dx * dist;
+      const checkZ = z + dz * dist;
+      const mapX = Math.floor(checkX);
+      const mapZ = Math.floor(checkZ);
+
+      if (mapZ >= 0 && mapZ < map.length && mapX >= 0 && mapX < map[0].length) {
+        const cell = map[mapZ][mapX];
+        if (cell === 1 || cell === 2) {
+          side = Math.abs(checkX - mapX - 0.5) < 0.1 ? 1 : 0;
+          return { dist, type: cell, side };
+        }
+      }
+    }
+    return { dist: 20, type: 0, side: 0 };
+  };
+
+  const shoot = () => {
+    if (player.ammo > 0 && gameState === 'playing') {
+      setBullets(prev => [...prev, {
+        x: player.x,
+        z: player.z,
+        angle: player.angle,
+        life: 50,
+        active: true
+      }]);
+      setPlayer(p => ({ ...p, ammo: p.ammo - 1 }));
+    }
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      keysPressed.current[e.key] = true;
+      if (e.key === ' ') {
+        e.preventDefault();
+        shoot();
+      }
+    };
+
+    const handleKeyUp = (e) => {
+      keysPressed.current[e.key] = false;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [player.ammo, gameState]);
+
+  return (
+    <div className="w-full h-screen bg-gray-900 flex flex-col items-center justify-center">
+      {gameState === 'menu' && (
+        <div className="text-center">
+          <h1 className="text-5xl font-bold text-white mb-4">🚔 OPÉRATION TACTIQUE</h1>
+          <p className="text-gray-300 mb-8">Neutralisez tous les terroristes dans la maison</p>
+          <button
+            onClick={() => setGameState('playing')}
+            className="bg-red-600 hover:bg-red-700 text-white px-8 py-4 rounded-lg text-xl font-bold"
+          >
+            COMMENCER LA MISSION
+          </button>
+          <div className="mt-8 text-gray-400 text-sm">
+            <p>🎮 Contrôles:</p>
+            <p>↑/Z: Avancer | ↓/S: Reculer | ←/Q: Tourner gauche | →/D: Tourner droite</p>
+            <p>ESPACE: Tirer</p>
+          </div>
+        </div>
+      )}
+
+      {gameState === 'playing' && (
+        <div className="relative">
+          <canvas
+            ref={canvasRef}
+            width={800}
+            height={600}
+            className="border-4 border-gray-700"
+          />
+          
+          {/* HUD */}
+          <div className="absolute top-4 left-4 bg-black bg-opacity-70 p-3 rounded">
+            <div className="flex items-center gap-2 text-white mb-2">
+              <Heart className="text-red-500" size={20} />
+              <div className="w-32 h-4 bg-gray-700 rounded overflow-hidden">
+                <div 
+                  className="h-full bg-red-500 transition-all"
+                  style={{ width: `${player.health}%` }}
+                />
+              </div>
+              <span className="font-bold">{player.health}</span>
+            </div>
+            <div className="flex items-center gap-2 text-white">
+              <Crosshair size={20} />
+              <span className="font-bold">Munitions: {player.ammo}</span>
+            </div>
+          </div>
+
+          <div className="absolute top-4 right-4 bg-black bg-opacity-70 p-3 rounded text-white">
+            <div className="flex items-center gap-2 mb-2">
+              <AlertCircle className="text-red-500" size={20} />
+              <span className="font-bold">Terroristes: {terrorists.length}</span>
+            </div>
+            <div className="font-bold text-yellow-400">Score: {score}</div>
+          </div>
+        </div>
+      )}
+
+      {gameState === 'win' && (
+        <div className="text-center">
+          <h1 className="text-6xl font-bold text-green-400 mb-4">🏆 MISSION RÉUSSIE!</h1>
+          <p className="text-white text-2xl mb-8">Score final: {score}</p>
+          <button
+            onClick={() => setGameState('menu')}
+            className="bg-green-600 hover:bg-green-700 text-white px-8 py-4 rounded-lg text-xl font-bold"
+          >
+            RETOUR AU MENU
+          </button>
+        </div>
+      )}
+
+      {gameState === 'lose' && (
+        <div className="text-center">
+          <h1 className="text-6xl font-bold text-red-500 mb-4">💀 MISSION ÉCHOUÉE</h1>
+          <p className="text-white text-2xl mb-8">Vous avez été neutralisé</p>
+          <button
+            onClick={() => setGameState('menu')}
+            className="bg-red-600 hover:bg-red-700 text-white px-8 py-4 rounded-lg text-xl font-bold"
+          >
+            RÉESSAYER
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default TacticalGame3D;
