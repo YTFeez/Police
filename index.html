@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Police Intervention - FPS</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: sans-serif; }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px;
+            border: 2px solid rgba(255,255,255,0.5);
+            border-radius: 50%; transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+        #ui {
+            position: absolute; bottom: 20px; left: 20px;
+            color: white; font-size: 24px; text-shadow: 2px 2px #000;
+        }
+        #instructions {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: white; text-align: center; background: rgba(0,0,0,0.8);
+            padding: 20px; border-radius: 10px; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="instructions">
+        <h1>INTERVENTION POLICE</h1>
+        <p>Objectif : Neutralisez tous les terroristes dans la maison.</p>
+        <p><strong>Z, Q, S, D</strong> pour se déplacer | <strong>CLIC</strong> pour tirer</p>
+        <p>Cliquez pour Commencer</p>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="ui">Terroristes restants: <span id="count">0</span></div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- CONFIGURATION ---
+        let scene, camera, renderer, controls;
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let velocity = new THREE.Vector3();
+        let direction = new THREE.Vector3();
+        let enemies = [];
+        let walls = [];
+        const clock = new THREE.Clock();
+
+        const instructions = document.getElementById('instructions');
+        const countDisplay = document.getElementById('count');
+
+        // --- INITIALISATION ---
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x111111);
+            scene.fog = new THREE.Fog(0x111111, 0, 50);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            
+            const light = new THREE.HemisphereLight(0xeeeeee, 0x888888, 0.5);
+            scene.add(light);
+
+            // Lampe torche du policier
+            const flashLight = new THREE.SpotLight(0xffffff, 100);
+            flashLight.angle = Math.PI / 6;
+            camera.add(flashLight);
+            flashLight.target = new THREE.Object3D();
+            camera.add(flashLight.target);
+            flashLight.target.position.z = -1;
+            scene.add(camera);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            createWorld();
+            setupControls();
+            animate();
+        }
+
+        // --- GÉNÉRATION PROCÉDURALE DE LA MAISON ---
+        function createWorld() {
+            // Sol
+            const floorGeo = new THREE.PlaneGeometry(100, 100);
+            const floorMat = new THREE.MeshPhongMaterial({ color: 0x222222 });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            scene.add(floor);
+
+            // Grille de la maison (10x10)
+            const size = 10;
+            const step = 6;
+            for (let x = -size; x < size; x++) {
+                for (let z = -size; z < size; z++) {
+                    // Murs extérieurs
+                    if (Math.abs(x) === size - 1 || Math.abs(z) === size - 1 || Math.random() > 0.8) {
+                        if (x === 0 && z === size - 1) continue; // Entrée libre
+
+                        const wallGeo = new THREE.BoxGeometry(step, 4, step * 0.1);
+                        const wallMat = new THREE.MeshPhongMaterial({ color: 0x444444 });
+                        const wall = new THREE.Mesh(wallGeo, wallMat);
+                        
+                        wall.position.set(x * step, 2, z * step);
+                        if (Math.random() > 0.5) wall.rotation.y = Math.PI / 2;
+                        
+                        scene.add(wall);
+                        walls.push(wall);
+                    } 
+                    // Placement ennemis
+                    else if (Math.random() > 0.93) {
+                        createEnemy(x * step, 1, z * step);
+                    }
+                }
+            }
+            countDisplay.innerText = enemies.length;
+        }
+
+        function createEnemy(x, y, z) {
+            const geo = new THREE.BoxGeometry(1, 2, 1);
+            const mat = new THREE.MeshPhongMaterial({ color: 0xff0000 });
+            const enemy = new THREE.Mesh(geo, mat);
+            enemy.position.set(x, y, z);
+            scene.add(enemy);
+            enemies.push(enemy);
+        }
+
+        // --- CONTRÔLES ---
+        function setupControls() {
+            document.addEventListener('keydown', (e) => {
+                switch (e.code) {
+                    case 'KeyW': case 'KeyZ': moveForward = true; break;
+                    case 'KeyA': case 'KeyQ': moveLeft = true; break;
+                    case 'KeyS': moveBackward = true; break;
+                    case 'KeyD': moveRight = true; break;
+                }
+            });
+            document.addEventListener('keyup', (e) => {
+                switch (e.code) {
+                    case 'KeyW': case 'KeyZ': moveForward = false; break;
+                    case 'KeyA': case 'KeyQ': moveLeft = false; break;
+                    case 'KeyS': moveBackward = false; break;
+                    case 'KeyD': moveRight = false; break;
+                }
+            });
+
+            instructions.addEventListener('click', () => {
+                document.body.requestPointerLock();
+            });
+
+            document.addEventListener('pointerlockchange', () => {
+                instructions.style.display = document.pointerLockElement ? 'none' : 'block';
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (document.pointerLockElement) {
+                    camera.rotation.y -= e.movementX * 0.002;
+                    camera.rotation.x -= e.movementY * 0.002;
+                    camera.rotation.x = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.rotation.x));
+                }
+            });
+
+            document.addEventListener('mousedown', shoot);
+        }
+
+        // --- SYSTÈME DE TIR ---
+        function shoot() {
+            if (!document.pointerLockElement) return;
+
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+
+            const intersects = raycaster.intersectObjects(enemies);
+
+            if (intersects.length > 0) {
+                const target = intersects[0].object;
+                scene.remove(target);
+                enemies = enemies.filter(e => e !== target);
+                countDisplay.innerText = enemies.length;
+                
+                if (enemies.length === 0) {
+                    alert("Mission accomplie ! Tous les terroristes sont hors d'état de nuire.");
+                    location.reload();
+                }
+            }
+        }
+
+        // --- BOUCLE DE JEU ---
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+
+            if (document.pointerLockElement) {
+                // Déplacement
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+
+                direction.z = Number(moveForward) - Number(moveBackward);
+                direction.x = Number(moveRight) - Number(moveLeft);
+                direction.normalize();
+
+                if (moveForward || moveBackward) velocity.z -= direction.z * 100.0 * delta;
+                if (moveLeft || moveRight) velocity.x -= direction.x * 100.0 * delta;
+
+                camera.translateX(-velocity.x * delta);
+                camera.translateZ(-velocity.z * delta);
+                camera.position.y = 1.6; // Hauteur des yeux
+
+                // IA Ennemis (basique : ils regardent le joueur)
+                enemies.forEach(en => {
+                    en.lookAt(camera.position.x, 1, camera.position.z);
+                });
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        init();
+    </script>
+</body>
+</html>
